@@ -323,6 +323,7 @@ export async function runDaemon(
     // setTimeout (not setInterval) so a slow snapshot read doesn't
     // cause back-to-back ticks.
     if (shutdownReason === null) {
+      if (shutdownTimer !== null) clearTimeout(shutdownTimer);
       shutdownTimer = setTimeout(tick, shutdownCheckMs);
     }
   };

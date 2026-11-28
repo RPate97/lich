@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -17,6 +18,7 @@ import {
   readDaemonUrl,
   writeDaemonPid,
 } from "../../../src/daemon/pid-file.js";
+import * as snapshotMod from "../../../src/state/snapshot.js";
 
 let home: string;
 
@@ -310,6 +312,39 @@ describe("runDaemon — auto-shutdown", () => {
     expect(elapsed).toBeGreaterThan(75);
     expect(output()).toContain("3 empty ticks");
   });
+
+  it("keeps one alive-check per interval after many state changes", async () => {
+    writeFakeStack("alive-stack", "up");
+    const controller = new AbortController();
+    const { stream } = captureLog();
+    const spy = vi.spyOn(snapshotMod, "readSnapshot");
+
+    try {
+      const daemonPromise = startDaemon({
+        signal: controller.signal,
+        out: stream,
+        shutdownCheckMs: 200,
+        shutdownGraceTicks: 1,
+      });
+      await new Promise<void>((r) => setTimeout(r, 300));
+
+      const eventsFile = join(home, "stacks", "alive-stack", "events.log");
+      for (let i = 0; i < 20; i++) {
+        appendFileSync(eventsFile, `${i}\n`);
+        await new Promise<void>((r) => setTimeout(r, 150));
+      }
+      await new Promise<void>((r) => setTimeout(r, 300));
+
+      spy.mockClear();
+      await new Promise<void>((r) => setTimeout(r, 1_000));
+      expect(spy.mock.calls.length).toBeLessThanOrEqual(8);
+
+      controller.abort();
+      await daemonPromise;
+    } finally {
+      spy.mockRestore();
+    }
+  }, 10_000);
 });
 
 describe("runDaemon — real dashboard + proxy startup", () => {
